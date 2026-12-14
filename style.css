@@ -409,3 +409,27 @@ html, body, [class*="stApp"] {
 /* CMP / breakpoint notes */
 .mark-note { color: var(--muted); font-size: 0.82rem; margin-top: 0.1rem; }
 .legend-note { display: block; margin-top: 0.4rem; color: var(--muted); font-size: 0.85rem; }
+
+/* Clickable stat boxes (same look as before; they jump to their section) */
+.stats a.stat,
+.stats a.stat:hover,
+.stats a.stat:visited {
+  display: block;
+  color: inherit !important;
+  text-decoration: none !important;
+  cursor: pointer;
+  transition: border-color 0.15s ease;
+}
+.stats a.stat:hover { border-color: var(--accent-line); }
+.section-head { scroll-margin-top: 1.2rem; }
+
+/* Thin lines that separate the rows and tidy each row's details */
+.row-sep {
+  height: 1px;
+  background: var(--line);
+  margin: -0.35rem 0;
+}
+.row-info {
+  border-left: 1px solid var(--line);
+  padding-left: 0.9rem;
+}
