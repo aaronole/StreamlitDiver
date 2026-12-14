@@ -192,6 +192,34 @@ def split_flips(bp):
     return bp_side, cmp_side
 
 
+def make_cmp_entry(data, side):
+    """One CMP-section row for opponent data['pokeB'] (no fast move involved)."""
+    low = data["cmp"]["atkLow"]
+    high = data["cmp"]["atkHigh"]
+
+    if high > low + EPS:
+        lo_s, hi_s = fmt_pair(low, high)
+        detail = f"around {lo_s}-{hi_s} atk"
+    else:
+        high = None
+        detail = f"around {low:.2f} atk"
+
+    return {
+        "opponent": data["pokeB"],
+        "move": None,
+        "detail": detail,
+        "confirmed": side["confirmed"],
+        "possible": side["possible"],
+        "marks": side["marks"],
+        # beating B's attack takes strictly MORE attack (a tie gives neither
+        # side priority)
+        "stat": "atk",
+        "strict": True,
+        "low": low,
+        "high": high,
+    }
+
+
 def build_report(results):
     breakpoints = []
     bulkpoints = []
@@ -235,30 +263,20 @@ def build_report(results):
                 })
 
             if cmp_side["confirmed"] or cmp_side["possible"]:
-                low = data["cmp"]["atkLow"]
-                high = data["cmp"]["atkHigh"]
+                cmps.append(make_cmp_entry(data, cmp_side))
 
-                if high > low + EPS:
-                    lo_s, hi_s = fmt_pair(low, high)
-                    detail = f"around {lo_s}-{hi_s} atk"
-                else:
-                    high = None
-                    detail = f"around {low:.2f} atk"
+        # Full CMP analysis (matchups the breakpoint step didn't check):
+        # FULL = CMP-dependent, MAY = may flip
+        scenarios = (data.get("cmp") or {}).get("scenarios") or {}
+        full = [s for s in ["0s", "1s", "2s"] if scenarios.get(s) == "FULL"]
+        may = [s for s in ["0s", "1s", "2s"] if scenarios.get(s) == "MAY"]
 
-                cmps.append({
-                    "opponent": data["pokeB"],
-                    "move": None,
-                    "detail": detail,
-                    "confirmed": cmp_side["confirmed"],
-                    "possible": cmp_side["possible"],
-                    "marks": cmp_side["marks"],
-                    # beating B's attack takes strictly MORE attack (a tie
-                    # gives neither side priority)
-                    "stat": "atk",
-                    "strict": True,
-                    "low": low,
-                    "high": high,
-                })
+        if full or may:
+            cmps.append(
+                make_cmp_entry(
+                    data, {"confirmed": full, "possible": may, "marks": {}}
+                )
+            )
 
         if bk["exists"] and bk["overallTier"] < 4:
             confirmed, possible = build_flips(bk["shieldTiers"])
