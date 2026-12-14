@@ -434,9 +434,10 @@ def fmt_pair(a, b):
     return f"{a:.2f}", f"{b:.2f}"
 
 
-def render_header(title, subtitle, count):
+def render_header(title, subtitle, count, anchor=None):
+    id_attr = f' id="{anchor}"' if anchor else ""
     return (
-        '<div class="section-head">'
+        f'<div class="section-head"{id_attr}>'
         f"<h2>{html.escape(title)}</h2>"
         f'<span class="count">{count}</span>'
         "</div>"
@@ -483,9 +484,11 @@ def render_row_info(e):
     )
 
     return (
+        '<div class="row-info">'
         f'<div class="detail">{html.escape(e["detail"])}</div>'
         f'<div class="chips inline">{render_chips(e)}</div>'
         f"{note_html}"
+        "</div>"
     )
 
 
