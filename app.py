@@ -393,6 +393,8 @@ if species_id:
         '<div class="stat-label">Breakpoints</div></div>'
         f'<div class="stat"><div class="stat-num">{len(report["bulkpoints"])}</div>'
         '<div class="stat-label">Bulkpoints</div></div>'
+        f'<div class="stat"><div class="stat-num">{len(report.get("cmps", []))}</div>'
+        '<div class="stat-label">CMP</div></div>'
         "</div></div>",
         unsafe_allow_html=True,
     )
@@ -407,7 +409,8 @@ if species_id:
         '<p class="pick-intro">Select breakpoints and bulkpoints to target. '
         'Select "guarantee" to ensure you reach the breakpoint vs. an opponent '
         'with max defense or "strengthen" to ensure you reach the bulkpoint vs '
-        "default IVs and not just high rank. Then choose <b>Check my IVs</b> or "
+        "default IVs and not just high rank. For CMP, \"guarantee\" means beating the "
+        "attack of even that opponent's highest-attack spread. Then choose <b>Check my IVs</b> or "
         "<b>Optimize IVs</b> at the bottom.</p>",
         unsafe_allow_html=True,
     )
@@ -437,10 +440,25 @@ if species_id:
     )
 
     st.markdown(
+        core.render_header(
+            "CMP",
+            "Attack needed to out-attack the opponent and throw your Charged "
+            "Move first when you both throw on the same turn.",
+            len(report["cmps"]),
+        ),
+        unsafe_allow_html=True,
+    )
+    cmp_picks = picker_rows(
+        report["cmps"], "cmp", prefix, "Guarantee"
+    )
+
+    st.markdown(
         '<div class="legend">'
         '<span class="chip on">1s</span> flips in that shield scenario'
         '<span class="chip maybe" style="margin-left:0.8rem">may flip 1s</span> '
-        "might flip, depending on the matchup</div>",
+        "might flip, depending on the matchup"
+        '<span class="legend-note">* the flip also depends on another factor, noted on that row</span>'
+        "</div>",
         unsafe_allow_html=True,
     )
 
@@ -468,7 +486,7 @@ if species_id:
 
     if action and action["species"] == prefix:
         with st.container(key="ivresults"):
-            reqs = core.build_requirements(bp_picks + bk_picks)
+            reqs = core.build_requirements(bp_picks + bk_picks + cmp_picks)
             spreads = core.load_spreads(entry["spreads"])
 
             if not reqs:
