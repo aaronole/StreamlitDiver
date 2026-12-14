@@ -169,7 +169,10 @@ def picker_rows(entries, kind, key_prefix, strong_label):
         return picks
 
     with st.container(border=True):
-        for e in entries:
+        for i, e in enumerate(entries):
+            if i:
+                st.markdown('<div class="row-sep"></div>', unsafe_allow_html=True)
+
             key = f"{key_prefix}|{kind}|{e['opponent']}"
             pick_key = key + "|pick"
             strong_key = key + "|strong"
@@ -389,12 +392,15 @@ if species_id:
         f'<div class="result-meta">{league_name} · Analyzed against {report["analyzed"]:,} '
         f"Pokémon · live PvPoke data, {age}</div>"
         '<div class="stats">'
-        f'<div class="stat"><div class="stat-num">{len(report["breakpoints"])}</div>'
-        '<div class="stat-label">Breakpoints</div></div>'
-        f'<div class="stat"><div class="stat-num">{len(report["bulkpoints"])}</div>'
-        '<div class="stat-label">Bulkpoints</div></div>'
-        f'<div class="stat"><div class="stat-num">{len(report.get("cmps", []))}</div>'
-        '<div class="stat-label">CMP</div></div>'
+        f'<a class="stat" href="#sec-breakpoints" target="_self">'
+        f'<div class="stat-num">{len(report["breakpoints"])}</div>'
+        '<div class="stat-label">Breakpoints</div></a>'
+        f'<a class="stat" href="#sec-bulkpoints" target="_self">'
+        f'<div class="stat-num">{len(report["bulkpoints"])}</div>'
+        '<div class="stat-label">Bulkpoints</div></a>'
+        f'<a class="stat" href="#sec-cmp" target="_self">'
+        f'<div class="stat-num">{len(report.get("cmps", []))}</div>'
+        '<div class="stat-label">CMP</div></a>'
         "</div></div>",
         unsafe_allow_html=True,
     )
@@ -420,6 +426,7 @@ if species_id:
             bp_title,
             "Attack needed for your Fast Move to deal 1 more damage.",
             len(report["breakpoints"]),
+            anchor="sec-breakpoints",
         ),
         unsafe_allow_html=True,
     )
@@ -432,6 +439,7 @@ if species_id:
             "Bulkpoints",
             "Defense needed for the opponent's Fast Move to deal 1 less damage.",
             len(report["bulkpoints"]),
+            anchor="sec-bulkpoints",
         ),
         unsafe_allow_html=True,
     )
@@ -442,9 +450,9 @@ if species_id:
     st.markdown(
         core.render_header(
             "CMP",
-            "Attack needed to out-attack the opponent and throw your Charged "
-            "Move first when you both throw on the same turn.",
+            "Attack needed to flip CMP.",
             len(report["cmps"]),
+            anchor="sec-cmp",
         ),
         unsafe_allow_html=True,
     )
