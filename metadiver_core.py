@@ -87,7 +87,7 @@ def parse_meta_text(text, lookup):
 
 def run_meta_analysis(species_ids, names, on_progress=None, league=1500):
     """
-    Analyze every Pokemon in species_ids against all the others.
+    Analyze every Pokemon in species_ids against the whole list, mirror matches included.
     on_progress(done, total) is called as matchups complete.
     Returns [{"id", "name", "report", "failures"}, ...] in the input order.
     """
@@ -167,13 +167,9 @@ def run_meta_analysis(species_ids, names, on_progress=None, league=1500):
 # Rendering (on-screen)
 # -------------------------------------
 
-def _chips(e):
-    return "".join(
-        f'<span class="chip on">{html.escape(s)}</span>' for s in e["confirmed"]
-    ) + "".join(
-        f'<span class="chip maybe">may flip {html.escape(s)}</span>'
-        for s in e["possible"]
-    )
+def _note_html(e):
+    note = core.mark_note(e)
+    return f'<div class="mark-note">{html.escape(note)}</div>' if note else ""
 
 
 def render_entries(entries):
@@ -192,8 +188,9 @@ def render_entries(entries):
         rows.append(
             '<div class="entry"><div>'
             f'<span class="opp">{html.escape(e["opponent"])}</span>{move}'
-            f'<div class="detail">{html.escape(e["detail"])}</div></div>'
-            f'<div class="chips">{_chips(e)}</div></div>'
+            f'<div class="detail">{html.escape(e["detail"])}</div>'
+            f"{_note_html(e)}</div>"
+            f'<div class="chips">{core.render_chips(e)}</div></div>'
         )
 
     return f'<div class="entries">{"".join(rows)}</div>'
@@ -214,6 +211,9 @@ def render_pokemon_block(item):
         + f'<div class="mini-head">Bulkpoints'
         f'<span class="count">{len(report["bulkpoints"])}</span></div>'
         + render_entries(report["bulkpoints"])
+        + f'<div class="mini-head">CMP'
+        f'<span class="count">{len(report["cmps"])}</span></div>'
+        + render_entries(report["cmps"])
     )
 
 
@@ -222,8 +222,14 @@ def render_pokemon_block(item):
 # -------------------------------------
 
 def _flip_text(e):
+    marks = e.get("marks") or {}
+
+    def star(s):
+        return "*" if s in marks else ""
+
     return ", ".join(
-        e["confirmed"] + [f"may flip {s}" for s in e["possible"]]
+        [s + star(s) for s in e["confirmed"]]
+        + [f"may flip {s}{star(s)}" for s in e["possible"]]
     )
 
 
@@ -285,11 +291,16 @@ def build_pdf(meta_title, items):
                 ft = _flip_text(e)
                 if ft:
                     paras.append(Paragraph(esc(f"flips: {ft}"), flips))
+                note = core.mark_note(e)
+                if note:
+                    paras.append(Paragraph(esc(note), flips))
                 story.append(KeepTogether(paras))
 
         add_entries(report["breakpoints"], with_move=False)
         story.append(Paragraph("Bulkpoints:", label))
         add_entries(report["bulkpoints"], with_move=True)
+        story.append(Paragraph("CMP:", label))
+        add_entries(report["cmps"], with_move=False)
         story.append(Spacer(1, 6))
 
     buf = io.BytesIO()
