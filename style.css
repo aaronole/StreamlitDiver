@@ -405,3 +405,7 @@ html, body, [class*="stApp"] {
 @media (max-width: 640px) {
   .brand.has-tag { margin-bottom: 1.6rem; }
 }
+
+/* CMP / breakpoint notes */
+.mark-note { color: var(--muted); font-size: 0.82rem; margin-top: 0.1rem; }
+.legend-note { display: block; margin-top: 0.4rem; color: var(--muted); font-size: 0.85rem; }
