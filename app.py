@@ -415,7 +415,7 @@ if species_id:
         '<p class="pick-intro">Select breakpoints and bulkpoints to target. '
         'Select "guarantee" to ensure you reach the breakpoint vs. an opponent '
         'with max defense or "strengthen" to ensure you reach the bulkpoint vs '
-        "default IVs and not just high rank. For CMP, \"guarantee\" means beating the "
+        "default IVs and not just high rank. For CMP, \"strengthen\" means beating the "
         "attack of even that opponent's highest-attack spread. Then choose <b>Check my IVs</b> or "
         "<b>Optimize IVs</b> at the bottom.</p>",
         unsafe_allow_html=True,
@@ -457,7 +457,7 @@ if species_id:
         unsafe_allow_html=True,
     )
     cmp_picks = picker_rows(
-        report["cmps"], "cmp", prefix, "Guarantee"
+        report["cmps"], "cmp", prefix, "Strengthen"
     )
 
     st.markdown(
