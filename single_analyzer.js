@@ -259,11 +259,33 @@ function memoizeIVCombinations(pokemon, battle){
     };
 }
 
+// Put a Pokemon on one specific IV spread (a generateIVCombinations entry)
+function applySpreadCombo(pokemon, combo){
+
+    pokemon.ivs.atk = combo.ivs.atk;
+    pokemon.ivs.def = combo.ivs.def;
+    pokemon.ivs.hp = combo.ivs.hp;
+
+    pokemon.setLevel(combo.level, false);
+
+    pokemon.stats.atk = pokemon.cpm * (pokemon.baseStats.atk + pokemon.ivs.atk);
+    pokemon.stats.def = pokemon.cpm * (pokemon.baseStats.def + pokemon.ivs.def);
+    pokemon.stats.hp = Math.max(
+        Math.floor(pokemon.cpm * (pokemon.baseStats.hp + pokemon.ivs.hp)),
+        10
+    );
+
+    pokemon.hp = pokemon.stats.hp;
+    pokemon.startHp = pokemon.hp;
+    pokemon.cp = pokemon.calculateCP();
+}
+
 function createPokemon(
     speciesId,
     profileType,
     battle,
-    customFastMove = null
+    customFastMove = null,
+    spreadCombo = null
 ){
 
     const pokemon = new Pokemon(
@@ -320,6 +342,10 @@ if(customFastMove){
 }
 
 switch(profileType){
+
+    case "spread":
+        applySpreadCombo(pokemon, spreadCombo);
+        break;
 
     case "overall":
         pokemon.maximizeStat("overall");
@@ -457,7 +483,8 @@ function simulateBattle(
     pokeAProfile,
     pokeBSpecies,
     pokeBProfile,
-    shields
+    shields,
+    pokeASpread = null
 ){
 
 
@@ -468,7 +495,8 @@ function simulateBattle(
             pokeASpecies,
             pokeAProfile,
             battle,
-            pokeAInfo.customFastMove
+            pokeAInfo.customFastMove,
+            pokeASpread
         );
 
 
@@ -687,6 +715,7 @@ if(
                     "1s": 4,
                     "2s": 4
                 },
+                cmpSuspect: { "0s": false, "1s": false, "2s": false },
                 guaranteedBP: 0,
                 defaultBP: 0
             },
@@ -956,6 +985,18 @@ for(const match of breakpointMatches){
         });
     }
 
+    // Attack stats of both Pokemon in this match (PvPoke decides charged
+    // move priority from these raw attack stats). Used to spot flips that
+    // are really caused by CMP rather than by the breakpoint.
+    const aProfiles = {
+        overall: pokeAOverall, default: pokeADefault, cmp: pokeACmp,
+        atk: pokeAMaxAtk, def: pokeAMaxDef
+    };
+    const bProfiles = {
+        overall: pokeBOverall, default: pokeBDefault, cmp: pokeBCmp,
+        def: pokeBMaxDef
+    };
+
     breakpointResults.push({
 
         match:
@@ -966,6 +1007,12 @@ for(const match of breakpointMatches){
 
         damage:
             match.damage,
+
+        aAtk:
+            aProfiles[match.pokeAProfile].stats.atk,
+
+        bAtk:
+            bProfiles[match.pokeBProfile].stats.atk,
 
         shieldResults
     });
@@ -1088,6 +1135,224 @@ if(
     continue;
 }
 
+}
+
+// --------------------------------------------------
+// CMP suspects
+//
+// A flipped shield scenario is "CMP-suspect" when a winning (higher
+// damage) match is one where A's attack passes B's, while a non-winning
+// base match is one where it doesn't. In that case the flip might come
+// from charged move priority instead of the breakpoint.
+// --------------------------------------------------
+
+const cmpSuspect = { "0s": false, "1s": false, "2s": false };
+
+for(const shields of [0,1,2]){
+
+    const key = `${shields}s`;
+
+    if(breakpointShieldTiers[key] >= 4){
+        continue;
+    }
+
+    const isWin = m =>
+        m.shieldResults.find(r => r.shields === shields).result === "win";
+
+    const improvedWithCmp =
+        higherDamageMatches.some(m => isWin(m) && m.aAtk > m.bAtk);
+
+    const baseWithoutCmp =
+        baseMatches.some(m => !isWin(m) && !(m.aAtk > m.bAtk));
+
+    cmpSuspect[key] = improvedWithCmp && baseWithoutCmp;
+}
+
+// --------------------------------------------------
+// CMP vs breakpoint checks
+//
+// For every suspect matchup, two checks (vs default B, vs max-defense B)
+// each use three of A's spreads:
+//   control   Rank 1 (best stat product)
+//   BreakCheck  best stat product that reaches the breakpoint
+//   CMPCheck    best stat product whose attack beats B's attack
+// A spread's flags (breakpoint? CMP?) tell what its win can be credited to.
+// --------------------------------------------------
+
+const cmpVerdict = { "0s": null, "1s": null, "2s": null };
+const cmpDiag = [];
+
+function verdictFromEvidence(ev){
+
+    // ev.TF = has breakpoint, no CMP; ev.FT = CMP, no breakpoint;
+    // ev.TT = both. true/false = won/lost; null = no such spread.
+
+    if(ev.TF === true){ return "BP"; }          // breakpoint alone is enough
+    if(ev.FT === true){ return "CMPONLY"; }     // CMP alone is enough
+
+    if(ev.TT === true){
+
+        if(ev.FT === false){ return "BOTH"; }   // CMP alone fails
+        if(ev.TF === false){ return "CMP"; }    // breakpoint alone fails
+    }
+
+    return null;
+}
+
+function combineVerdicts(v1, v2){
+
+    const vs = [v1, v2].filter(Boolean);
+
+    if(vs.length === 0){ return "UNKNOWN"; }
+
+    if(vs.length === 1 || v1 === v2){
+        return vs[0] === "CMP" ? "CMPONLY" : vs[0];
+    }
+
+    // "CMP" (required, breakpoint can't be separated) fits CMPONLY or BOTH
+    if(vs.includes("CMP")){
+        const other = vs.find(v => v !== "CMP");
+        return other === "BP" ? "CONFLICT" : other;
+    }
+
+    return "CONFLICT";
+}
+
+if(
+    breakpointExists &&
+    Object.values(cmpSuspect).some(Boolean)
+){
+
+    if(!aProfileCache.sortedSpreads){
+
+        // Best stat product first (ties: higher HP), like the app ranks them
+        aProfileCache.sortedSpreads =
+            pokeADefault.generateIVCombinations("overall", 1, 4096)
+                .map(c => ({
+                    c,
+                    product: Math.round(c.atk * c.def * c.hp * 1e4) / 1e4
+                }))
+                .sort((x, y) =>
+                    (y.product - x.product) ||
+                    (y.c.hp - x.c.hp) ||
+                    (y.c.ivs.hp - x.c.ivs.hp)
+                )
+                .map(x => x.c);
+    }
+
+    const sortedSpreads = aProfileCache.sortedSpreads;
+
+    const checkSetups = [
+        {
+            name: "vsDefault",
+            bProfile: "default",
+            bMon: pokeBDefault,
+            bpNeeded: defaultBP
+        },
+        {
+            name: "vsMaxDef",
+            bProfile: "def",
+            bMon: pokeBMaxDef,
+            bpNeeded: guaranteedBP > 0 ? guaranteedBP : null
+        }
+    ];
+
+    const perCheck = checkSetups.map(chk => {
+
+        const bAtk = chk.bMon.stats.atk;
+
+        const hasBp = c => chk.bpNeeded !== null && c.atk >= chk.bpNeeded - 1e-9;
+        const hasCmp = c => c.atk > bAtk;
+
+        const breakSpread =
+            chk.bpNeeded === null
+                ? null
+                : sortedSpreads.find(c => hasBp(c)) || null;
+
+        const cmpSpread = sortedSpreads.find(c => hasCmp(c)) || null;
+
+        const won = (aProfile, combo, shields) =>
+            ratingToResult(
+                simulateBattle(
+                    pokeAId, aProfile, pokeBId, chk.bProfile, shields, combo
+                ).pokeARating
+            ) === "win";
+
+        const wins = {};
+
+        for(const shields of [0,1,2]){
+
+            const entry = {
+                control: won("overall", null, shields),
+                break: breakSpread ? won("spread", breakSpread, shields) : null,
+                cmp: cmpSpread ? won("spread", cmpSpread, shields) : null
+            };
+
+            wins[`${shields}s`] = entry;
+        }
+
+        // Sort the (up to two) spreads into flag classes
+        const classOf = c => (hasBp(c) ? "T" : "F") + (hasCmp(c) ? "T" : "F");
+
+        const same = breakSpread && cmpSpread && breakSpread === cmpSpread;
+
+        cmpDiag.push({
+            check: chk.name,
+            bAtk,
+            bpNeeded: chk.bpNeeded,
+            breakAtk: breakSpread ? breakSpread.atk : null,
+            cmpAtk: cmpSpread ? cmpSpread.atk : null,
+            breakClass: breakSpread ? classOf(breakSpread) : null,
+            cmpClass: cmpSpread ? classOf(cmpSpread) : null,
+            wins
+        });
+
+        return { breakSpread, cmpSpread, same, wins, classOf };
+    });
+
+    for(const shields of [0,1,2]){
+
+        const key = `${shields}s`;
+
+        if(!cmpSuspect[key]){
+            continue;
+        }
+
+        const verdicts = perCheck.map(pc => {
+
+            const w = pc.wins[key];
+
+            if(w.control){
+                return null;                    // already wins: no flip to explain
+            }
+
+            const ev = { TF: null, FT: null, TT: null };
+
+            if(pc.breakSpread){ ev[pc.classOf(pc.breakSpread)] = w.break; }
+
+            if(pc.cmpSpread && !pc.same){ ev[pc.classOf(pc.cmpSpread)] = w.cmp; }
+
+            return verdictFromEvidence(ev);
+        });
+
+        cmpVerdict[key] = combineVerdicts(verdicts[0], verdicts[1]);
+    }
+}
+
+if(process.env.CMP_DEBUG){
+    console.error(
+        `[CMP] ${pokeADefault.speciesName} vs ${pokeBDefault.speciesName}`,
+        JSON.stringify(breakpointShieldTiers), JSON.stringify(cmpSuspect)
+    );
+    console.error("[CMP] verdicts", JSON.stringify(cmpVerdict));
+    for(const d of cmpDiag){ console.error("[CMP] ", JSON.stringify(d)); }
+    for(const m of breakpointResults){
+        console.error(
+            `[CMP]   ${m.match} ${m.profile} dmg=${m.damage}`,
+            `aAtk=${m.aAtk.toFixed(2)} bAtk=${m.bAtk.toFixed(2)}`,
+            m.shieldResults.map(r => r.shields + "s:" + r.result).join(" ")
+        );
+    }
 }
 
 const breakpointTier =
@@ -1258,6 +1523,14 @@ const output = {
         shieldTiers:
             breakpointShieldTiers,
 
+        cmpSuspect:
+            cmpSuspect,
+
+        // "BP" breakpoint only / "CMPONLY" / "BOTH" (needs both) /
+        // "CONFLICT" (checks disagree) / "UNKNOWN" / null (not a suspect)
+        cmpVerdict:
+            cmpVerdict,
+
         fastMove:
             pokeADefault.fastMove.name,
 
@@ -1266,6 +1539,14 @@ const output = {
 
         defaultBP:
             defaultBP
+    },
+
+    // Attack range for the CMP section: from B's Rank 1 attack to B's
+    // cmpSpread attack (highest attack among its top-200 spreads).
+    // Beating the number needs strictly MORE attack (ties give no priority).
+    cmp: {
+        atkLow: pokeBOverall.stats.atk,
+        atkHigh: pokeBCmp.stats.atk
     },
 
     bulkpoint: {
@@ -1378,9 +1659,7 @@ for (let i = 0; i < metaList.length; i++) {
 
     const pokeBInput = metaList[i];
 
-    if (pokeBInput.toLowerCase() === pokeAInput.toLowerCase()) {
-        continue;
-    }
+    // (A's own mirror match is analyzed too, if A is in the list)
 
     try {
         results.push(
