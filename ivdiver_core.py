@@ -141,9 +141,61 @@ def build_flips(shield_tiers):
     return confirmed, possible
 
 
+EPS = 1e-9  # float tolerance when comparing a stat to a threshold
+
+CMP_NOTES = {
+    # verdict -> (breakpoint note, CMP note)
+    "BOTH": ("also requires CMP", "also requires breakpoint"),
+    "CONFLICT": ("may be CMP-dependent", "may instead be breakpoint-dependent"),
+}
+
+
+def split_flips(bp):
+    """
+    Sort each flipped shield scenario into the breakpoint list, the CMP list,
+    or both, using the analyzer's CMP-vs-breakpoint verdict.
+    Returns (bp_side, cmp_side), each {"confirmed", "possible", "marks"}.
+    """
+    verdicts = bp.get("cmpVerdict") or {}
+    bp_side = {"confirmed": [], "possible": [], "marks": {}}
+    cmp_side = {"confirmed": [], "possible": [], "marks": {}}
+
+    for shield in ["0s", "1s", "2s"]:
+        tier = bp["shieldTiers"].get(shield, 4)
+
+        if tier not in (1, 2, 3):
+            continue
+
+        state = "confirmed" if tier in (1, 2) else "possible"
+        verdict = verdicts.get(shield)
+
+        if verdict == "CMPONLY":
+            cmp_side[state].append(shield)
+            continue
+
+        if verdict in CMP_NOTES:
+            bp_note, cmp_note = CMP_NOTES[verdict]
+
+            # Conflicting checks can't be called either way: "may flip"
+            if verdict == "CONFLICT":
+                state = "possible"
+
+            bp_side[state].append(shield)
+            bp_side["marks"][shield] = bp_note
+            cmp_side[state].append(shield)
+            cmp_side["marks"][shield] = cmp_note
+            continue
+
+        # no CMP involvement found: exactly as before
+        bp_side[state].append(shield)
+
+    return bp_side, cmp_side
+
+
 def build_report(results):
     breakpoints = []
     bulkpoints = []
+    cmps = []
     breakpoint_move = None
 
     for data in results:
@@ -151,34 +203,62 @@ def build_report(results):
         bk = data["bulkpoint"]
 
         if bp["exists"] and bp["overallTier"] < 4:
-            if breakpoint_move is None:
-                breakpoint_move = bp["fastMove"]
+            bp_side, cmp_side = split_flips(bp)
 
-            confirmed, possible = build_flips(bp["shieldTiers"])
+            if bp_side["confirmed"] or bp_side["possible"]:
+                if breakpoint_move is None:
+                    breakpoint_move = bp["fastMove"]
 
-            if bp["guaranteedBP"] > 0:
-                detail = (
-                    f"around {bp['defaultBP']:.2f} atk, "
-                    f"guaranteed at {bp['guaranteedBP']:.2f} atk"
-                )
-            else:
-                detail = (
-                    f"around {bp['defaultBP']:.2f} atk, "
-                    f"cannot be guaranteed"
-                )
+                if bp["guaranteedBP"] > 0:
+                    detail = (
+                        f"around {bp['defaultBP']:.2f} atk, "
+                        f"guaranteed at {bp['guaranteedBP']:.2f} atk"
+                    )
+                else:
+                    detail = (
+                        f"around {bp['defaultBP']:.2f} atk, "
+                        f"cannot be guaranteed"
+                    )
 
-            breakpoints.append({
-                "opponent": data["pokeB"],
-                "move": None,
-                "detail": detail,
-                "confirmed": confirmed,
-                "possible": possible,
-                # raw thresholds for the IV tools: the lower number is the
-                # minimum, the higher one is the "guaranteed" version
-                "stat": "atk",
-                "low": bp["defaultBP"],
-                "high": bp["guaranteedBP"] if bp["guaranteedBP"] > 0 else None,
-            })
+                breakpoints.append({
+                    "opponent": data["pokeB"],
+                    "move": None,
+                    "detail": detail,
+                    "confirmed": bp_side["confirmed"],
+                    "possible": bp_side["possible"],
+                    "marks": bp_side["marks"],
+                    # raw thresholds for the IV tools: the lower number is the
+                    # minimum, the higher one is the "guaranteed" version
+                    "stat": "atk",
+                    "low": bp["defaultBP"],
+                    "high": bp["guaranteedBP"] if bp["guaranteedBP"] > 0 else None,
+                })
+
+            if cmp_side["confirmed"] or cmp_side["possible"]:
+                low = data["cmp"]["atkLow"]
+                high = data["cmp"]["atkHigh"]
+
+                if high > low + EPS:
+                    lo_s, hi_s = fmt_pair(low, high)
+                    detail = f"around {lo_s}-{hi_s} atk"
+                else:
+                    high = None
+                    detail = f"around {low:.2f} atk"
+
+                cmps.append({
+                    "opponent": data["pokeB"],
+                    "move": None,
+                    "detail": detail,
+                    "confirmed": cmp_side["confirmed"],
+                    "possible": cmp_side["possible"],
+                    "marks": cmp_side["marks"],
+                    # beating B's attack takes strictly MORE attack (a tie
+                    # gives neither side priority)
+                    "stat": "atk",
+                    "strict": True,
+                    "low": low,
+                    "high": high,
+                })
 
         if bk["exists"] and bk["overallTier"] < 4:
             confirmed, possible = build_flips(bk["shieldTiers"])
@@ -200,6 +280,7 @@ def build_report(results):
                 "detail": detail,
                 "confirmed": confirmed,
                 "possible": possible,
+                "marks": {},
                 "stat": "def",
                 "low": bk["highrankBK"],
                 "high": bk["likelyBK"] if bk["likelyBK"] > 0 else None,
@@ -210,6 +291,7 @@ def build_report(results):
         "breakpoint_move": breakpoint_move,
         "breakpoints": breakpoints,
         "bulkpoints": bulkpoints,
+        "cmps": cmps,
         "analyzed": len(results),
     }
 
@@ -217,9 +299,6 @@ def build_report(results):
 # -------------------------------------
 # IV spreads, requirements, check / optimize
 # -------------------------------------
-
-EPS = 1e-9  # float tolerance when comparing a stat to a threshold
-
 
 class Spread:
     """One IV spread at its highest level that fits under the league CP cap."""
@@ -271,13 +350,20 @@ def build_requirements(picks):
             "strong": use_high,
             "opponent": entry["opponent"],
             "move": entry["move"],
+            # CMP targets must be beaten, not just matched
+            "strict": bool(entry.get("strict")),
         })
 
     return reqs
 
 
 def meets(spread, req):
-    return spread.stat(req["stat"]) >= req["needed"] - EPS
+    actual = spread.stat(req["stat"])
+
+    if req.get("strict"):
+        return actual > req["needed"] + EPS
+
+    return actual >= req["needed"] - EPS
 
 
 def find_spread(spreads, atk_iv, def_iv, hp_iv):
@@ -296,9 +382,20 @@ def optimize(spreads, reqs):
     need_atk = max([r["needed"] for r in reqs if r["stat"] == "atk"], default=0)
     need_def = max([r["needed"] for r in reqs if r["stat"] == "def"], default=0)
 
+    # The deciding attack target is "more than" if any CMP target sits at it
+    atk_strict = any(
+        r.get("strict") and r["stat"] == "atk" and r["needed"] >= need_atk - EPS
+        for r in reqs
+    )
+
+    def atk_ok(sp):
+        if atk_strict:
+            return sp.atk > need_atk + EPS
+        return sp.atk >= need_atk - EPS
+
     qualifying = [
         sp for sp in spreads
-        if sp.atk >= need_atk - EPS and sp.def_ >= need_def - EPS
+        if atk_ok(sp) and sp.def_ >= need_def - EPS
     ]
 
     if qualifying:
@@ -308,6 +405,7 @@ def optimize(spreads, reqs):
             "count": len(qualifying),
             "need_atk": need_atk,
             "need_def": need_def,
+            "atk_strict": atk_strict,
         }
 
     max_atk = max(sp.atk for sp in spreads)
@@ -317,9 +415,10 @@ def optimize(spreads, reqs):
         "ok": False,
         "need_atk": need_atk,
         "need_def": need_def,
+        "atk_strict": atk_strict,
         "max_atk": max_atk,
         "max_def": max_def,
-        "atk_alone": need_atk <= max_atk + EPS,
+        "atk_alone": max_atk > need_atk + EPS if atk_strict else need_atk <= max_atk + EPS,
         "def_alone": need_def <= max_def + EPS,
     }
 
@@ -345,18 +444,48 @@ def render_header(title, subtitle, count):
     )
 
 
+def render_chips(e):
+    """Shield-scenario chips; a * marks scenarios that carry a CMP note."""
+    marks = e.get("marks") or {}
+
+    def star(s):
+        return "*" if s in marks else ""
+
+    return "".join(
+        f'<span class="chip on">{html.escape(s)}{star(s)}</span>'
+        for s in e["confirmed"]
+    ) + "".join(
+        f'<span class="chip maybe">may flip {html.escape(s)}{star(s)}</span>'
+        for s in e["possible"]
+    )
+
+
+def mark_note(e):
+    """Plain-text footnote for the starred scenarios ('' if none)."""
+    marks = e.get("marks") or {}
+
+    if not marks:
+        return ""
+
+    notes = list(dict.fromkeys(marks.values()))
+
+    if len(notes) == 1:
+        return f"* {notes[0]}"
+
+    return "* " + "; ".join(f"{s}: {note}" for s, note in marks.items())
+
+
 def render_row_info(e):
     """Numbers + flip chips shown beside a breakpoint/bulkpoint checkbox."""
-    chips = "".join(
-        f'<span class="chip on">{html.escape(s)}</span>' for s in e["confirmed"]
-    ) + "".join(
-        f'<span class="chip maybe">may flip {html.escape(s)}</span>'
-        for s in e["possible"]
+    note = mark_note(e)
+    note_html = (
+        f'<div class="mark-note">{html.escape(note)}</div>' if note else ""
     )
 
     return (
         f'<div class="detail">{html.escape(e["detail"])}</div>'
-        f'<div class="chips inline">{chips}</div>'
+        f'<div class="chips inline">{render_chips(e)}</div>'
+        f"{note_html}"
     )
 
 
@@ -391,7 +520,7 @@ def render_requirement_rows(spread, reqs):
             '<div class="entry">'
             '<div class="entry-main">'
             f'<div class="opp">{html.escape(req["opponent"])}{move}</div>'
-            f'<div class="detail">Needs {need_s} {req["stat"]} '
+            f'<div class="detail">Needs {"more than " if req.get("strict") else ""}{need_s} {req["stat"]} '
             f"({requirement_label(req)})</div>"
             "</div>"
             f'<div class="chips">{chip}</div>'
@@ -428,7 +557,8 @@ def describe_infeasible(res):
 
     if not res["atk_alone"]:
         parts.append(
-            f"Your attack targets need {res['need_atk']:.2f} Attack, but this "
+            f"Your attack targets need {'more than ' if res.get('atk_strict') else ''}"
+            f"{res['need_atk']:.2f} Attack, but this "
             f"Pokémon tops out at {res['max_atk']:.2f}."
         )
 
