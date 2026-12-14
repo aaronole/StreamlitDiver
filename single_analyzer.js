@@ -1339,6 +1339,106 @@ if(
     }
 }
 
+// --------------------------------------------------
+// Full CMP analysis
+//
+// For matchups the breakpoint step did NOT already check for CMP, look for
+// CMP-dependent flips directly. It applies when B's cmpSpread attack sits
+// between A's Rank 1 attack and A's max attack: A's Rank 1 spread loses CMP
+// to it, but some of A's spreads win it.
+//
+//   control  Rank 1 vs B cmpSpread                (A loses CMP)
+//   b        CMPCheckDefault vs B default         (A wins CMP)
+//   c        CMPCheckCMP vs B cmpSpread           (A wins CMP)
+//   d        max attack vs B cmpSpread            (A wins CMP)
+//
+// Per shield scenario: won by the control -> not CMP-related (ignored);
+// lost by the control but won in every CMP-winning matchup -> "FULL"
+// (CMP-dependent); won in at least one of them -> "MAY" (may flip).
+// --------------------------------------------------
+
+const cmpScenarios = { "0s": null, "1s": null, "2s": null };
+
+const ranBreakpointCmpChecks =
+    breakpointExists && Object.values(cmpSuspect).some(Boolean);
+
+if(
+    !ranBreakpointCmpChecks &&
+    pokeAOverall.stats.atk <= pokeBCmp.stats.atk &&
+    pokeBCmp.stats.atk < pokeAMaxAtk.stats.atk
+){
+
+    if(!aProfileCache.sortedSpreads){
+
+        aProfileCache.sortedSpreads =
+            pokeADefault.generateIVCombinations("overall", 1, 4096)
+                .map(c => ({
+                    c,
+                    product: Math.round(c.atk * c.def * c.hp * 1e4) / 1e4
+                }))
+                .sort((x, y) =>
+                    (y.product - x.product) ||
+                    (y.c.hp - x.c.hp) ||
+                    (y.c.ivs.hp - x.c.ivs.hp)
+                )
+                .map(x => x.c);
+    }
+
+    const sorted = aProfileCache.sortedSpreads;
+
+    // highest stat product spreads that out-attack B's default / cmpSpread
+    const cmpCheckDefault =
+        sorted.find(c => c.atk > pokeBDefault.stats.atk) || null;
+
+    const cmpCheckCmp =
+        sorted.find(c => c.atk > pokeBCmp.stats.atk) || null;
+
+    const winsAt = (aProfile, combo, bProfile, shields) =>
+        ratingToResult(
+            simulateBattle(
+                pokeAId, aProfile, pokeBId, bProfile, shields, combo
+            ).pokeARating
+        ) === "win";
+
+    const cmpDetail = {};
+
+    for(const shields of [0,1,2]){
+
+        const key = `${shields}s`;
+
+        const control = winsAt("overall", null, "cmp", shields);
+
+        if(control){
+            continue;               // already won: nothing to do with CMP
+        }
+
+        const cmpWins = [
+            cmpCheckDefault
+                ? winsAt("spread", cmpCheckDefault, "default", shields)
+                : null,
+            cmpCheckCmp
+                ? winsAt("spread", cmpCheckCmp, "cmp", shields)
+                : null,
+            winsAt("atk", null, "cmp", shields)
+        ].filter(r => r !== null);
+
+        cmpDetail[key] = cmpWins;
+
+        if(cmpWins.length && cmpWins.every(Boolean)){
+            cmpScenarios[key] = "FULL";
+        } else if(cmpWins.some(Boolean)){
+            cmpScenarios[key] = "MAY";
+        }
+    }
+
+    if(process.env.CMP_DEBUG){
+        console.error(
+            `[FULLCMP] ${pokeADefault.speciesName} vs ${pokeBDefault.speciesName}`,
+            JSON.stringify(cmpScenarios), JSON.stringify(cmpDetail)
+        );
+    }
+}
+
 if(process.env.CMP_DEBUG){
     console.error(
         `[CMP] ${pokeADefault.speciesName} vs ${pokeBDefault.speciesName}`,
@@ -1546,7 +1646,9 @@ const output = {
     // Beating the number needs strictly MORE attack (ties give no priority).
     cmp: {
         atkLow: pokeBOverall.stats.atk,
-        atkHigh: pokeBCmp.stats.atk
+        atkHigh: pokeBCmp.stats.atk,
+        // from the full CMP analysis: "FULL" / "MAY" / null per shield scenario
+        scenarios: cmpScenarios
     },
 
     bulkpoint: {
