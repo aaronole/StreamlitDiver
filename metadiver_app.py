@@ -440,6 +440,7 @@ def results_page():
     age = "just now" if age_min < 1 else f"{age_min} min ago"
     total_bp = sum(len(i["report"]["breakpoints"]) for i in items)
     total_bk = sum(len(i["report"]["bulkpoints"]) for i in items)
+    total_cmp = sum(len(i["report"]["cmps"]) for i in items)
 
     st.text_input(
         "Meta title (used in the PDF)",
@@ -457,6 +458,8 @@ def results_page():
         '<div class="stat-label">Breakpoints</div></div>'
         f'<div class="stat"><div class="stat-num">{total_bk}</div>'
         '<div class="stat-label">Bulkpoints</div></div>'
+        f'<div class="stat"><div class="stat-num">{total_cmp}</div>'
+        '<div class="stat-label">CMP</div></div>'
         "</div></div>",
         unsafe_allow_html=True,
     )
@@ -465,10 +468,14 @@ def results_page():
         report = item["report"]
 
         if item["ok"]:
-            nb, nk = len(report["breakpoints"]), len(report["bulkpoints"])
+            nb, nk, nc = (
+                len(report["breakpoints"]),
+                len(report["bulkpoints"]),
+                len(report["cmps"]),
+            )
             label = (
                 f'{item["name"]}  ·  {nb} breakpoint{"" if nb == 1 else "s"}  ·  '
-                f'{nk} bulkpoint{"" if nk == 1 else "s"}'
+                f'{nk} bulkpoint{"" if nk == 1 else "s"}  ·  {nc} CMP'
             )
         else:
             label = f'{item["name"]}  ·  couldn\'t be analyzed'
